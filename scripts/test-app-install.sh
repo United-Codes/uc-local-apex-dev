@@ -5,6 +5,12 @@ set -e
 
 source ./scripts/util/load_env.sh
 source ./scripts/util/user-exists-in-db.sh
+source ./scripts/util/apex-installed.sh
+
+if ! apex_installed; then
+  echo "Error: APEX is not installed. Install it with ./local-26ai.sh upgrade-apex --apex <version>." >&2
+  exit 1
+fi
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <path to application file> [-y]"

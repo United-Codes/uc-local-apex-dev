@@ -212,15 +212,13 @@ SQL
 ./scripts/cap-tablespaces.sh --apply -y
 
 
-./scripts/upgrade-apex.sh
-
-ADMIN_PWD=$ORACLE_PASSWORD
-echo "Setting the APEX Internal ADMIN password to the ORACLE_PASSWORD from .env (reused)"
-if [ ! -f ./apex/apxchpwd.sql ]; then
-  echo "ERROR: ./apex/apxchpwd.sql not found — APEX install may not have completed." >&2
-  exit 1
+# upgrade-apex.sh installs APEX. On a first install it also sets the INTERNAL
+# ADMIN password and creates the APEX debug purge job.
+if [ "${APEX_VERSION:-latest}" = "none" ]; then
+  echo "APEX_VERSION=none: skipping APEX. Install it later with ./local-26ai.sh upgrade-apex --apex <version>"
+else
+  ./scripts/upgrade-apex.sh
 fi
-echo -e "ADMIN\nADMIN\n$ADMIN_PWD" | sql -name "$DB_CONN_NAME" @apex/apxchpwd.sql
 
 ./scripts/disable-password-expiration.sh
 

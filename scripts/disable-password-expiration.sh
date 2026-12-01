@@ -4,13 +4,18 @@
 set -e
 
 source ./scripts/util/load_env.sh
+source ./scripts/util/apex-installed.sh
 
 # -S hides the SQLcl banner, "feedback off" hides the "Profile altered" and
 # "PL/SQL procedure successfully completed" lines. Errors still show.
 sql -S -name "$DB_CONN_NAME" <<SQL
 set feedback off
 alter profile default limit password_life_time unlimited;
+SQL
 
+if apex_installed; then
+  sql -S -name "$DB_CONN_NAME" <<SQL
+set feedback off
 begin
   -- APEX workspace account lifetime via the supported public API instead of
   -- poking wwv_flow_platform_prefs directly. 9999 is the max the API allows
@@ -21,5 +26,7 @@ begin
 end;
 /
 SQL
-
-echo "Disabled password expiration for DB accounts (default profile) and APEX workspace accounts."
+  echo "Disabled password expiration for DB accounts (default profile) and APEX workspace accounts."
+else
+  echo "Disabled password expiration for DB accounts (default profile). APEX is not installed."
+fi

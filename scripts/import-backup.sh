@@ -7,6 +7,7 @@ source ./scripts/util/load_env.sh
 source ./scripts/util/user_in_env.sh
 source ./scripts/util/user-exists-in-db.sh
 source ./scripts/util/schema-access.sh
+source ./scripts/util/apex-installed.sh
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <schema_name> [-rs <remap_schema_name>] [-rt <old_tbs>=<new_tbs>[,...]] [-y] [--only create|data|apex|ords]"
@@ -176,7 +177,12 @@ USER_DB_CONN_NAME="${DB_CONN_BASE}-${USERNAME_LOWER}"
 
 # Handle APEX workspace and apps
 APEX_DIR="./backups/import/apex/$USERNAME_LOWER"
-if want apex && [ -d "$APEX_DIR" ]; then
+if want apex && [ -d "$APEX_DIR" ] && ! apex_installed; then
+  # A database without APEX cannot take a workspace or an app. This is not a
+  # failure: the schema itself is restored by the other phases.
+  echo "WARNING: $APEX_DIR has an APEX export, but APEX is not installed. Skipping the APEX import."
+  echo "Install APEX with ./local-26ai.sh upgrade-apex --apex <version>, then run the import with --only apex."
+elif want apex && [ -d "$APEX_DIR" ]; then
   echo "Found APEX directory: $APEX_DIR"
 
   # Find workspace file (w[0-9]+.sql)

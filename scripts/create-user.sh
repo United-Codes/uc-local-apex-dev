@@ -8,6 +8,7 @@ source ./scripts/util/generate_password.sh
 source ./scripts/util/get_ws_settings.sh
 source ./scripts/util/user_in_env.sh
 source ./scripts/util/user-exists-in-db.sh
+source ./scripts/util/apex-installed.sh
 
 skip_workspace=false
 compress=false
@@ -218,8 +219,15 @@ ${COMPRESS_DEFAULTS}
   exit;
 SQL
 
+# Without APEX there is nothing to create a workspace in. Act as if the user
+# gave --skip-workspace, so the schema is still created.
+if [ "$skip_workspace" != true ] && ! apex_installed; then
+  echo "Note: APEX is not installed. Creating the schema without a workspace."
+  skip_workspace=true
+fi
+
 if [ "$skip_workspace" = true ]; then
-  echo "Skipping the APEX workspace (--skip-workspace)"
+  echo "Skipping the APEX workspace (--skip-workspace or no APEX installed)"
 else
   # get workspace settings (extended session timeout, etc)
   WS_SETTINGS=$(get_ws_settings "$USERNAME")

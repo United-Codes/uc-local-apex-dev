@@ -6,6 +6,7 @@ set -e
 source ./scripts/util/load_env.sh
 source ./scripts/util/user_in_env.sh
 source ./scripts/util/user-exists-in-db.sh
+source ./scripts/util/apex-installed.sh
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <schema_name> [-y]"
@@ -44,10 +45,10 @@ if [[ $answer == "y" ]] || [[ $answer == "Y" ]]; then
 
   # Each statement is guarded so the script works whether or not the user /
   # tablespace still exist (e.g. a half-created schema, or a re-run).
-  # -S hides the SQLcl banner, "feedback off" hides the "PL/SQL procedure
-  # successfully completed" and "Commit complete" lines.
-  sql -S -name "$DB_CONN_NAME" <<SQL
-    set serveroutput on size 1000000 format wrapped feedback off
+  # The workspace part needs APEX. Without APEX there is no workspace to remove.
+  REMOVE_WORKSPACE_SQL=""
+  if apex_installed; then
+    REMOVE_WORKSPACE_SQL=$(cat <<APEXSQL
     declare
        e_no_workspace exception;
        pragma exception_init (e_no_workspace, -20987);
@@ -61,6 +62,15 @@ if [[ $answer == "y" ]] || [[ $answer == "Y" ]]; then
     /
 
     commit;
+APEXSQL
+)
+  fi
+
+  # -S hides the SQLcl banner, "feedback off" hides the "PL/SQL procedure
+  # successfully completed" and "Commit complete" lines.
+  sql -S -name "$DB_CONN_NAME" <<SQL
+    set serveroutput on size 1000000 format wrapped feedback off
+$REMOVE_WORKSPACE_SQL
 
     -- kill active sessions
     BEGIN

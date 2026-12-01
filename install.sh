@@ -18,7 +18,16 @@ set -euo pipefail
 CURRENT_STEP="startup"
 trap 'echo "::error::install.sh failed during step: $CURRENT_STEP" >&2' ERR
 
+# Remember where the user started, so a relative --apex path resolves against it
+# and not against the repository directory that the next line changes into.
+export ORIGINAL_PWD="${ORIGINAL_PWD:-$PWD}"
 cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# set_env_kv (write a key into .env) and the checks for the --apex value.
+# shellcheck source=scripts/util/set-env-kv.sh
+source ./scripts/util/set-env-kv.sh
+# shellcheck source=scripts/util/resolve-apex-version.sh
+source ./scripts/util/resolve-apex-version.sh
 
 # ---------------------------------------------------------------------------
 # 0. Parse arguments
@@ -33,11 +42,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # your own firewall + TLS reverse proxy.
 SECURE=false
 
+# --apex chooses the APEX to install. It is saved as APEX_VERSION in .env, so a
+# later run of install.sh (for example from rebuild.sh) installs the same APEX.
+# Without --apex, .env stays as it is and a missing key means "latest".
+APEX_OPT=""
+
 usage() {
-  echo "Usage: $0 [--secure]"
+  echo "Usage: $0 [--secure] [--apex <value>]"
   echo
-  echo "  --secure   Harden the install for a hosted test DB (disables ORDS admin"
-  echo "             surfaces, uses the random INTERNAL password for workspaces)."
+  echo "  --secure       Harden the install for a hosted test DB (disables ORDS admin"
+  echo "                 surfaces, uses the random INTERNAL password for workspaces)."
+  echo "  --apex <value> The APEX to install: latest (default), a version like 24.2,"
+  echo "                 a .zip file, a folder with an unzipped APEX, or none."
   exit 1
 }
 
@@ -46,6 +62,12 @@ while [[ $# -gt 0 ]]; do
   --secure)
     SECURE=true
     shift
+    ;;
+  --apex)
+    [ -n "${2:-}" ] || { echo "Error: --apex needs a value" >&2; usage; }
+    APEX_OPT=$(absolutize_apex_value "$2")
+    validate_apex_value "$APEX_OPT" || exit 1
+    shift 2
     ;;
   -h | --help)
     usage
@@ -68,20 +90,6 @@ fail_resumable() {
   echo >&2
   echo "You can safely re-run ./install.sh — it picks up where it left off." >&2
   exit 1
-}
-
-# set_env_kv KEY VALUE — set KEY="VALUE" in .env, updating in place if the key
-# already exists or appending it otherwise. Portable across BSD/macOS + GNU sed.
-set_env_kv() {
-  local key="$1" value="$2"
-  if grep -qE "^${key}=" .env; then
-    local tmp_env
-    tmp_env=$(mktemp)
-    sed "s/^${key}=.*/${key}=\"${value}\"/" .env >"$tmp_env"
-    mv "$tmp_env" .env
-  else
-    echo "${key}=\"${value}\"" >>.env
-  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -197,6 +205,13 @@ if [ "$SECURE" = true ]; then
   echo "Secure mode: setting SECURE_MODE=\"true\" and DEBUG_TO_SCREEN=\"false\" in .env"
   set_env_kv SECURE_MODE true
   set_env_kv DEBUG_TO_SCREEN false
+fi
+
+# Persist --apex into .env (APEX_VERSION). The key is optional: .env files from
+# before this option have none, and the scripts read that as "latest".
+if [ -n "$APEX_OPT" ]; then
+  echo "Setting APEX_VERSION=\"$APEX_OPT\" in .env"
+  set_env_kv APEX_VERSION "$APEX_OPT"
 fi
 
 # Pull in $ORACLE_PASSWORD, the sql() TTY wrapper, and (again) $DOCKER_COMPOSE.
@@ -337,24 +352,47 @@ fi
 # them in parallel absorbs slow machines where ORDS alone used to blow the
 # 15-minute budget.
 banner "Run after-first-db-start.sh (installs APEX, applies space optimizations)"
-# Idempotency: after-first-db-start.sh creates tablespaces and runs apexins.sql,
-# neither of which is re-runnable — on an already-installed DB it fails hard (and
-# a previous version wiped apex-images mid-run). Detect an existing APEX install
-# and skip the step so a re-run of install.sh genuinely "picks up where it left
-# off". The versioned APEX schema (e.g. APEX_260100) exists only after apexins.sql
-# has run, so its presence is a reliable "already installed" signal.
-apex_installed=$(sql -S "sys/${ORACLE_PASSWORD}@localhost:${DB_HOST_PORT:-1521}/FREEPDB1" as SYSDBA <<'SQL' 2>/dev/null | grep -oE '[0-9]+' | head -1 || true
+# upgrade-apex.sh runs inside after-first-db-start.sh. ORDS is restarted by this
+# script (step 10), so the hint to restart it is not needed.
+export UC_INSTALLING=1
+
+# sql_count QUERY — run a one-row count query as SYS and print the number.
+sql_count() {
+  sql -S "sys/${ORACLE_PASSWORD}@localhost:${DB_HOST_PORT:-1521}/FREEPDB1" as SYSDBA <<SQL 2>/dev/null | grep -oE '[0-9]+' | head -1 || true
 set heading off feedback off pagesize 0
-select count(*) from dba_users where regexp_like(username, '^APEX_[0-9]+$');
+$1
 exit
 SQL
-)
-if [ -n "$apex_installed" ] && [ "$apex_installed" -gt 0 ] 2>/dev/null; then
-  echo "APEX is already installed — skipping after-first-db-start.sh."
+}
+
+# Idempotency: after-first-db-start.sh creates tablespaces, which is not
+# re-runnable -- on an already-installed DB it fails hard (and a previous version
+# wiped apex-images mid-run). The AUDIT_TRAIL tablespace is the first thing that
+# script creates, and it exists whatever APEX the user chose, so its presence is
+# a reliable "already ran" signal. The APEX schema is no good for this: it never
+# appears with APEX_VERSION=none.
+audit_tbs=$(sql_count "select count(*) from dba_tablespaces where tablespace_name = 'AUDIT_TRAIL';")
+if [ -n "$audit_tbs" ] && [ "$audit_tbs" -gt 0 ] 2>/dev/null; then
+  echo "after-first-db-start.sh already ran — skipping it."
 else
   # Closing stdin makes the archive-logs prompt take its default (Y, disable).
   # The APEX ADMIN password is no longer prompted — it reuses ORACLE_PASSWORD.
   ./scripts/after-first-db-start.sh </dev/null
+fi
+
+# Resume an APEX install that failed, for example during the download: the
+# step above is skipped on the re-run, so install APEX here. The versioned APEX
+# schema (e.g. APEX_260100) exists only after apexins.sql has run, so its
+# absence means APEX is missing. With APEX_VERSION=none that is intended.
+if [ "${APEX_VERSION:-latest}" = "none" ]; then
+  echo "APEX_VERSION=none: no APEX is installed."
+else
+  apex_schemas=$(sql_count "select count(*) from dba_users where regexp_like(username, '^APEX_[0-9]+\$');")
+  if [ -n "$apex_schemas" ] && [ "$apex_schemas" -gt 0 ] 2>/dev/null; then
+    echo "APEX is already installed — skipping the APEX install."
+  else
+    ./scripts/upgrade-apex.sh
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -482,7 +520,23 @@ done
 # 11. Final summary
 # ---------------------------------------------------------------------------
 banner "Done"
-cat <<EOF
+if [ "${APEX_VERSION:-latest}" = "none" ]; then
+  cat <<EOF
+The stack is up. APEX is not installed (APEX_VERSION=none).
+
+  SYS connection: sql -name "\$DB_CONN_NAME"   (after sourcing scripts/util/load_env.sh)
+
+Install APEX later:
+
+  ./local-26ai.sh upgrade-apex --apex <version>
+
+Next: create a schema for your app:
+
+  ./local-26ai.sh create-user <NAME>
+
+EOF
+else
+  cat <<EOF
 The stack is up and APEX is installed.
 
   APEX:           https://localhost:${ORDS_HTTP_PORT:-8181}/ords/
@@ -494,6 +548,7 @@ Next: create a workspace + schema for your app:
   ./local-26ai.sh create-user <NAME>
 
 EOF
+fi
 
 if [ "$SECURE" = true ]; then
   cat <<'EOF'

@@ -16,10 +16,17 @@ set feedback off
 
 begin
   dbms_scheduler.run_job('UC_APEX_DEBUG_PURGE', use_current_session => true);
-  dbms_scheduler.run_job('UC_LOGGER_PURGE', use_current_session => true);
-  dbms_output.put_line('initial purge done');
+  dbms_output.put_line('initial APEX debug purge done');
 exception when others then
-  dbms_output.put_line('skip initial purge: '||sqlerrm);
+  dbms_output.put_line('skip initial APEX debug purge: '||sqlerrm);
+end;
+/
+
+begin
+  dbms_scheduler.run_job('UC_LOGGER_PURGE', use_current_session => true);
+  dbms_output.put_line('initial Logger purge done');
+exception when others then
+  dbms_output.put_line('skip initial Logger purge: '||sqlerrm);
 end;
 /
 SQL

@@ -17,10 +17,20 @@ set -e
 
 source ./scripts/util/load_env.sh
 source ./scripts/util/read_user_names.sh
+source ./scripts/util/apex-installed.sh
 
 CONTAINER="${CONTAINER_NAME:-local-26ai}"
 
 cmd="${1:-}"
+# The fixtures include an APEX workspace, so create and probe need APEX.
+case "$cmd" in
+  create | probe)
+    if ! apex_installed; then
+      echo "Error: APEX is not installed. The fixtures need it. Run ./local-26ai.sh upgrade-apex --apex <version>." >&2
+      exit 1
+    fi
+    ;;
+esac
 case "$cmd" in
   create)
     # One schema from .env gets settings that create-user.sh does not give.

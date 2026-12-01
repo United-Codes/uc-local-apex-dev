@@ -21,7 +21,23 @@ exception when others then
 end;
 /
 
+declare
+  l_dummy pls_integer;
 begin
+  -- The job reads APEX views. Without APEX it would fail every day, so create it
+  -- only if APEX is installed. A later run of create-purge-jobs adds it.
+  begin
+    select 1
+      into l_dummy
+      from sys.dba_users
+     where regexp_like(username, '^APEX_[0-9]+$')
+     fetch first 1 row only;
+  exception
+    when no_data_found then
+      sys.dbms_output.put_line('skip UC_APEX_DEBUG_PURGE: APEX is not installed');
+      return;
+  end;
+
   sys.dbms_scheduler.create_job(
     job_name        => 'UC_APEX_DEBUG_PURGE',
     job_type        => 'PLSQL_BLOCK',

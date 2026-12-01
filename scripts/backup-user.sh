@@ -6,6 +6,7 @@ set -e
 source ./scripts/util/load_env.sh
 source ./scripts/util/user_in_env.sh
 source ./scripts/util/schema-access.sh
+source ./scripts/util/apex-installed.sh
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <schema_name>"
@@ -174,6 +175,12 @@ fi
 # stray "0" or a row count slip through as one.
 # The lookup runs as SYS, so a schema that is not in .env needs no temporary
 # access to find out that it has no workspace.
+WORKSPACE_ID=""
+HAS_APEX=true
+if ! apex_installed; then
+  HAS_APEX=false
+fi
+if [ "$HAS_APEX" = true ]; then
 WORKSPACE_ID=$(
   sql -S -name "$DB_CONN_NAME" <<SQL 2>/dev/null | tr -d ' \t\r' | grep -Ex '[0-9]{6,}' | head -n1
 set heading off feedback off pagesize 0 verify off
@@ -187,8 +194,11 @@ select to_char(workspace_id)
 exit;
 SQL
 )
+fi
 
-if [ -z "$WORKSPACE_ID" ]; then
+if [ "$HAS_APEX" = false ]; then
+  echo "Note: APEX is not installed - skipping the APEX export"
+elif [ -z "$WORKSPACE_ID" ]; then
   echo "Note: schema $USERNAME_UPPER is not assigned to an APEX workspace - skipping the APEX export"
 else
   echo "APEX workspace id for $USERNAME_UPPER: $WORKSPACE_ID"

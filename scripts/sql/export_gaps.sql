@@ -43,6 +43,29 @@ select q'[select object_name from dba_objects
            where owner = 'SYS' and object_type = 'DIRECTORY' and oracle_maintained = 'N'
              and object_name not in ('DATAPUMP_EXPORT_DIR','DATAPUMP_IMPORT_DIR')]' as x_filter from dual;
 
+-- APEX parts. The views of APEX exist only if APEX is installed. A statement that
+-- names a missing view fails with ORA-00942, so each part below is a substitution
+-- variable that holds a harmless empty form when APEX is not there.
+-- The schema name comes from the database (APEX_nnnnnn), so it is not fixed here.
+column apex_schema_pred new_value apex_schema_pred
+column apex_cred_view new_value apex_cred_view
+column apex_smtp_pred new_value apex_smtp_pred
+column apex_mailq_view new_value apex_mailq_view
+select case when a.cnt > 0
+         then q'[exists (select 1 from apex_workspace_schemas w where w.schema = username)]'
+         else '1 = 0' end as apex_schema_pred,
+       case when a.cnt > 0
+         then 'apex_workspace_credentials'
+         else '(select null workspace, null static_id from dual where 1 = 0)' end as apex_cred_view,
+       case when a.cnt > 0
+         then q'[apex_instance_admin.get_parameter('SMTP_USERNAME') is not null]'
+         else '1 = 0' end as apex_smtp_pred,
+       case when a.cnt > 0
+         then a.schema_name || '.wwv_flow_mail_queue'
+         else '(select null mail_to from dual where 1 = 0)' end as apex_mailq_view
+  from (select count(*) as cnt, max(username) as schema_name
+          from dba_users where regexp_like(username, '^APEX_[0-9]+$')) a;
+
 -- Print a CLOB line by line, so that spool keeps the line breaks.
 -- (Defined once per block below as a local procedure.)
 
@@ -55,7 +78,7 @@ select username || '|' || case when username in (&env_users) then 'env' else 'di
  where username in (&u_filter)
    and (username in (&env_users)
         or exists (select 1 from dba_objects o where o.owner = username and o.object_type not in ('LOB','INDEX'))
-        or exists (select 1 from apex_workspace_schemas w where w.schema = username))
+        or &apex_schema_pred)
  order by 1;
 spool off
 
@@ -747,9 +770,9 @@ select 'Public database link ' || db_link || '  has a stored password: create it
   from dba_db_links where owner = 'PUBLIC' and username is not null order by 1;
 select 'APEX web credential ' || workspace || ': ' || listagg(static_id, ', ') within group (order by static_id)
        || '  enter the secrets again (Workspace Utilities, Web Credentials)'
-  from apex_workspace_credentials where workspace <> 'INTERNAL' group by workspace order by 1;
+  from &apex_cred_view where workspace <> 'INTERNAL' group by workspace order by 1;
 select 'APEX instance SMTP password  enter it again (Manage Instance, Instance Settings)'
-  from dual where apex_instance_admin.get_parameter('SMTP_USERNAME') is not null;
+  from dual where &apex_smtp_pred;
 select 'VPD policy group ' || object_owner || '.' || object_name || ': ' || policy_group || '.' || policy_name
        || '  is not restored. Create the group and the policy again by hand'
   from dba_policies where object_owner in (&u_filter) and policy_group <> 'SYS_DEFAULT' order by 1;
@@ -782,7 +805,7 @@ select 'Data grant ' || owner || '.' || grant_name || ' on ' || object_owner || 
 select 'Data role ' || data_role || ' of ' || grantee || ' has a time window (' || start_time || ' - ' || end_time
        || '). The grant is restored without it. Set the window again'
   from dba_data_role_grants where start_time is not null or end_time is not null order by 1;
-select 'APEX mail queue: ' || count(*) || ' unsent mails are lost' from apex_260200.wwv_flow_mail_queue having count(*) > 0;
+select 'APEX mail queue: ' || count(*) || ' unsent mails are lost' from &apex_mailq_view having count(*) > 0;
 -- Oracle bug (seen on 23.26.3): after an invisible column, DBMS_METADATA links each
 -- SQL domain to the column before. DataPump then creates the table with wrong domains.
 select 'Table ' || h.owner || '.' || h.table_name || ': the invisible column ' || min(h.column_name)

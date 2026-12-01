@@ -5,6 +5,7 @@ set -e
 
 source ./scripts/util/load_env.sh
 source ./scripts/util/user_in_env.sh
+source ./scripts/util/apex-installed.sh
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <schema_name> [-y]"
@@ -54,6 +55,11 @@ SQL
   echo "Schema $USERNAME_UPPER is now empty."
 else
   echo "Stopping..."
+fi
+
+if ! apex_installed; then
+  echo "APEX is not installed. No APEX applications to drop."
+  exit 0
 fi
 
 if [[ "$AUTO_YES" == "true" ]]; then

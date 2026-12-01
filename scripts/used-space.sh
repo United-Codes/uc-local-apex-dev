@@ -58,6 +58,7 @@ else
   # load_env.sh echoes "loaded .env file"; keep the machine-readable modes clean
   source ./scripts/util/load_env.sh >/dev/null
 fi
+source ./scripts/util/apex-installed.sh
 
 # The warning threshold sits well below the limit on purpose. Every way out of a
 # full database needs room to work: dbms_space.shrink_tablespace needs undo,
@@ -213,6 +214,14 @@ select r.tablespace_name "Tablespace",
  where r.rn <= $DETAIL_TOP_N
  order by r.ts_bytes desc, r.tablespace_name, r.bytes desc;
 
+SQL
+
+# The APEX part reads APEX views, so it runs only if APEX is installed.
+if apex_installed; then
+sql -S -name "$DB_CONN_NAME" <<SQL
+set feedback off pagesize 1000
+alter session set nls_numeric_characters = '.,';
+
 -- APEX stores application files in a few shared tables, so the segment list above
 -- cannot say which application owns the space. This adds the owner. The sizes are
 -- the length of the file content. The segment is larger, because LOB storage has
@@ -249,6 +258,7 @@ select nvl(a.workspace, 'security group ' || f.sgid) "Workspace",
  order by sum(f.len) desc nulls last
  fetch first $DETAIL_TOP_N rows only;
 SQL
+fi
 
 echo ""
 echo "Run the shrink-space script to reclaim unused space across all tablespaces."

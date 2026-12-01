@@ -4,6 +4,12 @@
 set -e
 
 source ./scripts/util/load_env.sh
+source ./scripts/util/apex-installed.sh
+
+if ! apex_installed; then
+  echo "Error: APEX is not installed. Install it with ./local-26ai.sh upgrade-apex --apex <version>." >&2
+  exit 1
+fi
 
 usage() {
   echo "Usage: local-26ai.sh patch-apex <patch-directory|patch.zip>" >&2
