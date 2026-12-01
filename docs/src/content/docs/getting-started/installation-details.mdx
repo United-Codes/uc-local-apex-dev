@@ -16,12 +16,46 @@ short installation path.
 3. It pulls the container images for the database and ORDS.
 4. It starts the stack with `<engine> compose up -d`.
 5. It waits up to 25 minutes for the database. Then it makes sure that the host can connect with SQLcl. A broken SQLcl or Java installation on the host fails here with a clear error.
-6. It runs `./scripts/after-first-db-start.sh` without questions. This step installs APEX and applies the defaults for development. It disables the archive logs and relaxes the password rules of APEX. It also sets the APEX `INTERNAL`/`ADMIN` password to the `ORACLE_PASSWORD` value from `.env`. The ORDS container completes its own first installation at the same time.
+6. It runs `./scripts/after-first-db-start.sh` without questions. This step installs APEX (see [Choose the APEX version](#choose-the-apex-version)) and applies the defaults for development. It disables the archive logs and relaxes the password rules of APEX. It also sets the APEX `INTERNAL`/`ADMIN` password to the `ORACLE_PASSWORD` value from `.env`. The ORDS container completes its own first installation at the same time.
 7. It waits up to 15 minutes for the first installation of ORDS. Then it sets the PL/SQL gateway mode of ORDS to `proxied`. This is the correct mode for APEX.
 8. It restarts the ORDS container, so ORDS reads the new APEX module and the changed configuration. Then it waits for ORDS to start.
 
 For the `--secure` flag, read
 [Host as a Test Database](/products/uc-local-apex-dev/docs/getting-started/host-test-db/).
+
+## Choose the APEX version
+
+By default, `install.sh` installs the latest APEX. Use `--apex` to choose another source:
+
+```bash
+./install.sh --apex 24.2
+```
+
+The value is one of these:
+
+- `latest`: the newest release. This is the default.
+- A release number like `24.2`. The script downloads `https://download.oracle.com/otn_software/apex/apex_24.2.zip`.
+- The path of a local `.zip` file.
+- The path of a folder with an unzipped APEX.
+- `none`: no APEX. The installer sets up the database and ORDS only.
+
+The installer saves the value as `APEX_VERSION` in `.env`. A `rebuild` installs the same version again.
+If the key does not exist, the scripts use `latest`.
+
+If you install with `--apex none`, scripts that need APEX skip their APEX part. `create-user` creates the schema without a workspace. `backup-all` skips the APEX export.
+To install APEX later, run `./local-26ai.sh upgrade-apex --apex <value>`. Then restart ORDS. See [Upgrade APEX](/products/uc-local-apex-dev/docs/migrations/upgrade-apex/).
+
+## Name and ports for a second instance
+
+On a first install, `install.sh` and `setup.sh` accept `--name <name>` and `--port-offset <n>`. They write unique names and host ports to `.env`.
+This lets a second checkout run beside the first one.
+
+```bash
+./install.sh --name apex242 --port-offset 10
+```
+
+If `.env` exists, these options stop with an error. If the container name or the volume belongs to another checkout, `install.sh` stops.
+Read [Run Several Instances](/products/uc-local-apex-dev/docs/getting-started/multiple-instances/) for the full procedure.
 
 ## If the installation stops
 

@@ -23,6 +23,31 @@ Starting with version 26.2, this project ships a `scripts/upgrade-apex.sh` scrip
 ./scripts/upgrade-apex.sh
 ```
 
+### Choose the APEX version
+
+Use `--apex` to choose the source. The value is `latest` (the default), a release number like `24.2`, a local `.zip` file, or a folder with an unzipped APEX.
+
+```sh
+./local-26ai.sh upgrade-apex --apex 24.2
+```
+
+The script checks the download before it changes anything. If the version does not exist, it stops.
+The script refuses a downgrade. APEX cannot go back to an older release in place.
+
+After a successful install, the script saves the value as `APEX_VERSION` in `.env`. A `rebuild` installs the same version again.
+If you do not use `--apex`, the script uses `APEX_VERSION` from `.env`. If the key does not exist, it uses `latest`.
+
+### Install APEX on a database without APEX
+
+If you installed with `install.sh --apex none`, run `upgrade-apex --apex <value>`. This first install also sets the `ADMIN` password of the `INTERNAL` workspace to the `ORACLE_PASSWORD` value.
+Then restart ORDS, so that it serves APEX:
+
+```sh
+./local-26ai.sh restart
+```
+
+The value `none` is valid only for `install.sh`. `upgrade-apex --apex none` stops with an error.
+
 ## Versions < 26.2: manual upgrade
 
 ### Download and unzip latest APEX version

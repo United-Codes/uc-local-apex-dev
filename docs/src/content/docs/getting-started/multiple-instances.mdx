@@ -1,0 +1,136 @@
+---
+title: Run Several Instances
+description: Run a second database next to the first one, with another APEX version or with a copy of your data. Use a second container and a second checkout.
+sidebar:
+  order: 9
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+You can run two or more databases at the same time on one host. Each database is one instance.
+An instance is one checkout of this repository with its own containers, volume, and ports.
+
+## Why a second container
+
+A second pluggable database (PDB) in the same container does not help. The limits of the Free edition apply to each database.
+These limits are 12GB of user data, 2GB of RAM, and 2 CPUs. A second PDB shares these limits with the first PDB.
+A second container is a second database. It has its own limits.
+
+## Memory
+
+Each instance needs about 2GB of RAM for the database, plus the memory of the ORDS JVM.
+Two instances need about twice as much. Make sure that your Docker or Podman VM has enough memory.
+
+## Names and ports
+
+Two instances must use different names and different host ports. The option `--name` sets the names of the containers, the volume, and the SQLcl connection.
+The option `--port-offset` adds a number to the host ports `1521`, `8181`, and `8443`.
+
+For example, `--name apex242 --port-offset 10` gives the container `apex242`, the volume `oradata-apex242`, and the SQLcl connection `apex242-sys`.
+The ports are `1531`, `8191`, and `8453`.
+
+The name must start with a letter. It can contain `a-z`, `0-9`, and `-`. It can have 30 characters at most.
+The offset is a number from 0 to 1000.
+
+<Aside type="note">
+  `--name` and `--port-offset` work only for a first install. If `.env` exists, `setup.sh` and `install.sh` stop.
+  If the container name or the volume belongs to another checkout, `install.sh` also stops.
+</Aside>
+
+## Create an instance with one command
+
+Run `new-instance` in the checkout of your first instance. The command creates a new checkout in a new folder and runs `install.sh` there.
+The folder must not exist, or it must be empty. It must be outside the first checkout.
+
+```bash
+./local-26ai.sh new-instance ../uc-apex-second --name second --port-offset 10
+```
+
+The command shows the target, the name, the ports, and the memory need. Then it asks for confirmation. Use `-y` to skip the question.
+If the first checkout is a git repository, the command uses `git clone`. Otherwise, it copies the files and leaves out the data of the first instance.
+At the end it shows the APEX address and the SQLcl connection.
+
+If `install.sh` fails, the checkout stays in the new folder. Fix the cause and run `./install.sh` there again.
+
+To use the new instance later, go to its folder:
+
+```bash
+cd ../uc-apex-second
+./local-26ai.sh create-user myproject
+```
+
+## Task: a clean second instance
+
+Run `new-instance` with a name and a port offset:
+
+```bash
+./local-26ai.sh new-instance ../uc-apex-second --name second --port-offset 10
+```
+
+The new instance has the latest APEX and no data.
+
+## Task: a second instance with another APEX version
+
+Use `--apex`. The value is `latest`, a release number, a `.zip` file, or a folder with an unzipped APEX.
+A release number like `24.2` downloads `https://download.oracle.com/otn_software/apex/apex_24.2.zip`.
+
+```bash
+./local-26ai.sh new-instance ../uc-apex-242 --name apex242 --port-offset 20 --apex 24.2
+```
+
+The install saves the value as `APEX_VERSION` in `.env`. A `rebuild` of this instance installs the same version again.
+To install an instance without APEX, use `--apex none`. See [Installation Details](/products/uc-local-apex-dev/docs/getting-started/installation-details/#choose-the-apex-version).
+
+## Task: clone your data without the APEX apps
+
+Use `--clone`. The first instance must run. The command runs `backup-all` in the first checkout. Then it runs `import-all --from <first checkout> --skip-apex` in the new checkout.
+
+```bash
+./local-26ai.sh new-instance ../uc-apex-242 --name apex242 --port-offset 20 --apex 24.2 --clone
+```
+
+The new instance gets the schemas, the data, and the ORDS modules. It gets an empty workspace for each schema that had a workspace. It gets no APEX apps.
+It also copies the password keys of the schemas from the first `.env`.
+
+The reason is that an APEX export imports only into the same or a newer APEX release. With `--skip-apex`, you can clone into an older APEX.
+Import the apps by hand into the empty workspaces.
+
+## Install APEX later
+
+If you use `--apex none`, the instance has no APEX. Scripts that need APEX skip their APEX part. `create-user` creates the schema without a workspace.
+`backup-all` skips the APEX export.
+
+To install APEX, run this command in the folder of the instance:
+
+```bash
+./local-26ai.sh upgrade-apex --apex 24.2
+```
+
+The command installs APEX and sets the `ADMIN` password of the `INTERNAL` workspace to the `ORACLE_PASSWORD` value. Then it asks you to restart ORDS:
+
+```bash
+./local-26ai.sh restart
+```
+
+## Remove an instance
+
+Stop the instance first. Run the command in its folder:
+
+```bash
+./local-26ai.sh stop
+```
+
+<Aside type="caution" title="docker volume rm drops the data">
+  `docker volume rm` drops all data of the instance. You cannot undo it. Run `backup-all` first if you need the data.
+</Aside>
+
+Then delete the containers and the volume with their names. For the example instance `second`, the names are `second`, `second-ords`, and `oradata-second`:
+
+```bash
+docker rm -f second second-ords
+docker volume rm oradata-second
+```
+
+With Podman, run `podman rm -f second second-ords` and `podman volume rm oradata-second`.
+
+At the end, delete the folder of the instance. Do this only if you do not need its backups.

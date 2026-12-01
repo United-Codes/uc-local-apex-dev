@@ -1,0 +1,30 @@
+---
+title: Migrate to 26.6
+description: Migration guide for 26.5 -> 26.6
+sidebar:
+  order: 90
+---
+
+For a first install, see the [setup instructions](/products/uc-local-apex-dev/docs/getting-started/).
+
+**This guide starts from 26.5. If you are on an earlier release, complete the previous migrations first.**
+
+## Changes
+
+- `install.sh --apex <value>` and `upgrade-apex --apex <value>` choose the APEX. The value is `latest` (default), a release number like `24.2`, a local `.zip` file, an unzipped APEX folder, or `none` (`install.sh` only). The value is saved as `APEX_VERSION` in `.env`, so `rebuild` installs the same version. `upgrade-apex` checks the download first and refuses a downgrade. See [Upgrade APEX](/products/uc-local-apex-dev/docs/migrations/upgrade-apex/).
+- Scripts that need APEX skip their APEX part if APEX is not installed. `create-user` creates the schema without a workspace. `backup-all` skips the APEX export.
+- `setup.sh` and `install.sh` have the options `--name` and `--port-offset`. They set the names and the ports of a second instance in a second checkout. They work only on a first install. `install.sh` stops if the container name or the volume belongs to another checkout.
+- `import-all` has the options `--from <checkout>` and `--skip-apex`. `--from` clones the data of another instance. `--skip-apex` imports the schemas, the data, and the ORDS modules, and creates empty workspaces instead of the apps.
+- `create-user` has the options `--workspace-only` and `--workspace-name`.
+- New script `scripts/new-instance.sh` (`local-26ai.sh new-instance`). It creates a checkout, installs a second instance, and can clone the data of the first instance. See [Run Several Instances](/products/uc-local-apex-dev/docs/getting-started/multiple-instances/).
+- `disable-archive-logs` does not fail if no archive log exists.
+- On macOS, `rebuild` copied the APEX files into the import folder without their folder. The APEX import after a `rebuild` sometimes did not find them. This change corrects the failure.
+
+## Migration
+
+You need no migration step. All new keys in `.env` are optional. If a key does not exist, the scripts use the old default.
+Update the repository and make sure that the scripts are executable:
+
+```sh
+chmod +x ./scripts/*.sh
+```

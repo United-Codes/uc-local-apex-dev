@@ -8,6 +8,41 @@ sidebar:
 This page lists the changes of each release. Every entry links to its migration
 guide. The release notes on GitHub hold the pull requests and the contributors.
 
+## 26.6
+
+[Migrate to 26.6](/products/uc-local-apex-dev/docs/migrations/26-6/)
+
+This release needs no migration step. All new keys in `.env` are optional.
+
+### Choose the APEX version
+
+- `install.sh --apex <value>` and `upgrade-apex --apex <value>` install `latest`
+  (default), a release like `24.2`, a local `.zip` file, or an unzipped APEX folder.
+  `install.sh --apex none` installs no APEX.
+- The value is saved as `APEX_VERSION` in `.env`, so `rebuild` installs the same
+  version. `upgrade-apex` checks the download first and refuses a downgrade.
+- On a database without APEX, `upgrade-apex --apex <value>` installs APEX and sets
+  the `ADMIN` password. Then restart ORDS.
+- Scripts that need APEX skip their APEX part if APEX is absent. `create-user`
+  creates the schema without a workspace. `backup-all` skips the APEX export.
+
+### Several instances
+
+- New page [Run Several Instances](/products/uc-local-apex-dev/docs/getting-started/multiple-instances/).
+- `setup.sh` and `install.sh` have the options `--name` and `--port-offset`.
+  `install.sh` stops if the container name or the volume belongs to another checkout.
+- `import-all --from <checkout> --skip-apex` clones the data of another instance
+  without the APEX apps. An APEX export imports only into the same or a newer release.
+- `create-user` has the options `--workspace-only` and `--workspace-name`.
+- New script `scripts/new-instance.sh` (`local-26ai.sh new-instance`). It creates,
+  installs, and optionally clones a second instance in one command.
+
+### Fixes
+
+- `disable-archive-logs` does not fail if no archive log exists.
+- On macOS, `rebuild` copied the APEX files into the import folder without their
+  folder. The APEX import after a `rebuild` sometimes did not find them.
+
 ## 26.5
 
 [Migrate to 26.5](/products/uc-local-apex-dev/docs/migrations/26-5/)
