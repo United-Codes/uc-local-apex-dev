@@ -40,20 +40,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# The name ends up in container, volume and SQLcl connection names, so keep it
-# to lowercase letters, digits and dashes. The 30 character limit keeps the
-# derived names (for example "<name>-ords") well inside the engine limits.
-if [ -n "$INSTANCE_NAME" ] && ! [[ "$INSTANCE_NAME" =~ ^[a-z][a-z0-9-]{0,29}$ ]]; then
-  echo "Error: invalid --name '$INSTANCE_NAME'. Use a-z, 0-9 and -, start with a letter, 30 characters at most." >&2
-  exit 1
+# shellcheck source=scripts/util/validate-instance.sh
+source ./scripts/util/validate-instance.sh
+if [ -n "$INSTANCE_NAME" ]; then
+  validate_instance_name "$INSTANCE_NAME" || exit 1
 fi
-# 10# forces base 10, so a value like 010 is not read as octal.
 if [ -n "$PORT_OFFSET" ]; then
-  if ! [[ "$PORT_OFFSET" =~ ^[0-9]{1,4}$ ]] || [ $((10#$PORT_OFFSET)) -gt 1000 ]; then
-    echo "Error: invalid --port-offset '$PORT_OFFSET'. Use an integer from 0 to 1000." >&2
-    exit 1
-  fi
-  PORT_OFFSET=$((10#$PORT_OFFSET))
+  validate_port_offset "$PORT_OFFSET" || exit 1
 fi
 
 # Name and ports are the identity of an install: its volume holds the data. Do

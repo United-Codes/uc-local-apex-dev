@@ -19,6 +19,9 @@ print_help() {
   echo "Containers:"
   for cmd in start stop; do print_command "$cmd"; done
   echo
+  echo "Instances:"
+  print_command new-instance
+  echo
   echo "Users & Workspaces:"
   for cmd in create-user clear-schema drop-user; do print_command "$cmd"; done
   echo
