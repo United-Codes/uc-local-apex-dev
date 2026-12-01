@@ -102,4 +102,7 @@ esac
 
 echo "Successfully installed certificate to system trust store"
 echo "Please restart ORDS to apply changes: $DOCKER_COMPOSE restart ords"
-echo "Only access ORDS via HTTPS: https://localhost:8181/ords/_/landing"
+# local-26ai.sh does not load .env for this script, and sudo drops the user's
+# environment, so read the port from .env here.
+ORDS_HTTP_PORT=$(sed -n 's/^ORDS_HTTP_PORT="\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' .env 2>/dev/null | tail -1)
+echo "Only access ORDS via HTTPS: https://localhost:${ORDS_HTTP_PORT:-8181}/ords/_/landing"

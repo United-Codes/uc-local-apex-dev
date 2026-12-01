@@ -47,13 +47,23 @@ SECURE=false
 # Without --apex, .env stays as it is and a missing key means "latest".
 APEX_OPT=""
 
+# --name and --port-offset go to setup.sh, which writes them into .env. They set
+# the identity of an install (containers, volume, ports), so they are only valid
+# while .env does not exist.
+NAME_OPT=""
+PORT_OFFSET_OPT=""
+
 usage() {
-  echo "Usage: $0 [--secure] [--apex <value>]"
+  echo "Usage: $0 [--secure] [--apex <value>] [--name <name>] [--port-offset <n>]"
   echo
   echo "  --secure       Harden the install for a hosted test DB (disables ORDS admin"
   echo "                 surfaces, uses the random INTERNAL password for workspaces)."
   echo "  --apex <value> The APEX to install: latest (default), a version like 24.2,"
   echo "                 a .zip file, a folder with an unzipped APEX, or none."
+  echo "  --name <name>  Name this instance, so it can run beside another checkout."
+  echo "                 Only for a first install (no .env yet)."
+  echo "  --port-offset <n>  Add n (0-1000) to the host ports 1521, 8181 and 8443."
+  echo "                 Only for a first install (no .env yet)."
   exit 1
 }
 
@@ -67,6 +77,16 @@ while [[ $# -gt 0 ]]; do
     [ -n "${2:-}" ] || { echo "Error: --apex needs a value" >&2; usage; }
     APEX_OPT=$(absolutize_apex_value "$2")
     validate_apex_value "$APEX_OPT" || exit 1
+    shift 2
+    ;;
+  --name)
+    [ -n "${2:-}" ] || { echo "Error: --name needs a value" >&2; usage; }
+    NAME_OPT="$2"
+    shift 2
+    ;;
+  --port-offset)
+    [ -n "${2:-}" ] || { echo "Error: --port-offset needs a value" >&2; usage; }
+    PORT_OFFSET_OPT="$2"
     shift 2
     ;;
   -h | --help)
@@ -172,6 +192,13 @@ REQUIRED_ENV_KEYS=(
   SECURE_MODE
 )
 
+if [ -f .env ] && { [ -n "$NAME_OPT" ] || [ -n "$PORT_OFFSET_OPT" ]; }; then
+  existing_name=$(sed -n 's/^CONTAINER_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' .env | tail -1)
+  echo "ERROR: this checkout is already set up as ${existing_name:-local-26ai}; the name and ports are in .env." >&2
+  echo "--name and --port-offset only work on a first install. Edit .env by hand, or use a new checkout." >&2
+  exit 1
+fi
+
 if [ -f .env ]; then
   echo ".env already exists — validating required keys."
   missing_keys=()
@@ -191,7 +218,10 @@ if [ -f .env ]; then
   echo ".env looks good — reusing existing passwords."
 else
   echo "No .env found — running setup.sh."
-  ./setup.sh
+  setup_args=()
+  [ -n "$NAME_OPT" ] && setup_args+=(--name "$NAME_OPT")
+  [ -n "$PORT_OFFSET_OPT" ] && setup_args+=(--port-offset "$PORT_OFFSET_OPT")
+  ./setup.sh ${setup_args[@]+"${setup_args[@]}"}
 fi
 
 # When --secure is given, persist it into .env as SECURE_MODE=true so that both
@@ -218,6 +248,40 @@ fi
 # load_env.sh re-detects compose, which is fine — same result.
 # shellcheck disable=SC1091
 source ./scripts/util/load_env.sh
+
+# ---------------------------------------------------------------------------
+# 2b. Collision guard
+# ---------------------------------------------------------------------------
+# A second checkout with the default names would take over the containers and
+# the database volume of the first one. Compose labels each container with the
+# directory it was started from (working_dir), so compare that with this
+# checkout. The project name is no good for this: before 26.5 it came from the
+# folder name, so an older install of THIS checkout carries a different one.
+# A volume has no working_dir label, so check the containers that use it.
+# A missing container or volume is fine: it means the name is free.
+HERE_LOGICAL=$(pwd)
+HERE_PHYSICAL=$(pwd -P)
+foreign_owner() { # foreign_owner CONTAINER -> prints its working_dir if it is another checkout
+  local wd
+  wd=$($CONTAINER_CLI inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$1" 2>/dev/null || true)
+  if [ -n "$wd" ] && [ "$wd" != "$HERE_LOGICAL" ] && [ "$wd" != "$HERE_PHYSICAL" ]; then
+    printf '%s\n' "$wd"
+  fi
+}
+vol="${DB_VOLUME_NAME:-oradata-26ai}"
+candidates=("${CONTAINER_NAME:-local-26ai}" "${CONTAINER_NAME:-local-26ai}-ords")
+while IFS= read -r c; do
+  [ -n "$c" ] && candidates+=("$c")
+done < <($CONTAINER_CLI ps -a --filter "volume=$vol" --format '{{.Names}}' 2>/dev/null || true)
+for cname in "${candidates[@]}"; do
+  other=$(foreign_owner "$cname")
+  if [ -n "$other" ]; then
+    echo "ERROR: the container '$cname' (name or volume '$vol') belongs to the checkout in $other." >&2
+    echo "Another checkout uses this name. Start this checkout with a different name:" >&2
+    echo "  delete .env, then run ./install.sh --name <name> --port-offset <n>" >&2
+    exit 1
+  fi
+done
 
 # ---------------------------------------------------------------------------
 # 3. Pull images
@@ -309,7 +373,7 @@ $DOCKER_COMPOSE up -d --no-deps ords-26ai
 # ---------------------------------------------------------------------------
 # Fail fast (with the real SQLcl error) when the host-side connection is
 # broken -- e.g. a defunct Java/SQLcl setup or something else answering on
-# port 1521. Without this check such problems would only surface as a silent
+# the database port. Without this check such problems would only surface as a silent
 # timeout in the ORDS wait below. The short retry window covers the listener
 # service-registration race right after the DB-ready banner.
 banner "Verify host database connection"
@@ -339,7 +403,7 @@ if [ "$db_conn_ok" != true ]; then
   echo "Last SQLcl output:" >&2
   printf '%s\n' "$conn_out" >&2
   fail_resumable "cannot connect to the database from this host (sys@localhost:${DB_HOST_PORT:-1521}/FREEPDB1).
-Check that SQLcl ('sql') and its Java runtime work and that nothing else occupies port 1521."
+Check that SQLcl ('sql') and its Java runtime work and that nothing else occupies port ${DB_HOST_PORT:-1521}."
 fi
 
 # ---------------------------------------------------------------------------
