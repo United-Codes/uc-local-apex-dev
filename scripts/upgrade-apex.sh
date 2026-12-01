@@ -289,6 +289,15 @@ fi
 if [ "$FRESH_INSTALL" = true ]; then
   # First APEX install on this database. An upgrade keeps the ADMIN password.
   ./scripts/util/set-apex-admin-password.sh
+  # apexins.sql creates APEX_PUBLIC_USER locked. ORDS proxies every APEX request
+  # to it, and only the ORDS first-boot install unlocks it. When APEX comes after
+  # ORDS (install.sh --apex none, then upgrade-apex), nothing else does, and every
+  # page fails with ORA-28000 (HTTP 570). Found by a test on uc-ai.
+  sql -S -name "$DB_CONN_NAME" <<'SQL'
+set feedback off
+alter user apex_public_user account unlock;
+exit
+SQL
   # The APEX debug purge job needs APEX, so it is created now.
   ./scripts/create-purge-jobs.sh
   if [ "${UC_INSTALLING:-0}" != "1" ]; then
