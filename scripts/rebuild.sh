@@ -110,22 +110,7 @@ fi
 
 echo ""
 echo "== Step 2/5: copy ./backups/export to ./backups/import"
-mkdir -p ./backups/import
-rm -rf ./backups/import/apex ./backups/import/ords ./backups/import/recovery ./backups/import/logs
-rm -f ./backups/import/*.dmp ./backups/import/*.log
-for f in "${good_dumps[@]}"; do
-  cp "$f" ./backups/import/
-done
-for d in ords recovery; do
-  [ -d "./backups/export/$d" ] && cp -R "./backups/export/$d" "./backups/import/$d"
-done
-if [ -d ./backups/export/apex ]; then
-  mkdir -p ./backups/import/apex
-  for d in ./backups/export/apex/*/; do
-    [ "$(basename "$d")" = "bkp" ] && continue
-    cp -R "$d" ./backups/import/apex/
-  done
-fi
+./scripts/util/stage-import.sh ./backups/export
 
 echo ""
 echo "== Step 3/5: wipe the database"

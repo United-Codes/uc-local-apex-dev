@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Create a DB schema + APEX workspace with dev grants (--skip-workspace, --compress)
+# desc: Create a DB schema + APEX workspace with dev grants (--skip-workspace, --compress, --workspace-only, --workspace-name)
 
 set -e
 
@@ -12,9 +12,16 @@ source ./scripts/util/apex-installed.sh
 
 skip_workspace=false
 compress=false
+# --workspace-only: the schema exists already (for example an import made it).
+# Create only the APEX workspace and its users. import-all --skip-apex uses it to
+# give a schema its empty workspace back, without the apps.
+workspace_only=false
+WORKSPACE_NAME=""
 
 usage() {
-  echo "Usage: $0 <schema_name> [--skip-workspace] [--compress]"
+  echo "Usage: $0 <schema_name> [--skip-workspace] [--compress] [--workspace-only] [--workspace-name <name>]"
+  echo "  --workspace-only        create only the APEX workspace for an existing schema"
+  echo "  --workspace-name <name> name of the workspace (default: the schema name)"
   exit 1
 }
 
@@ -42,6 +49,18 @@ while [[ $# -gt 0 ]]; do
     compress=true
     shift
     ;;
+  --workspace-only)
+    workspace_only=true
+    shift
+    ;;
+  --workspace-name)
+    if [ -z "${2:-}" ]; then
+      echo "Error: --workspace-name needs a name"
+      usage
+    fi
+    WORKSPACE_NAME="$2"
+    shift 2
+    ;;
   *)
     echo "Error: Unknown parameter '$1'"
     usage
@@ -51,6 +70,17 @@ done
 
 USERNAME_UPPER=$(echo "$USERNAME" | tr '[:lower:]' '[:upper:]')
 USERNAME_LOWER=$(echo "$USERNAME" | tr '[:upper:]' '[:lower:]')
+
+if [ "$workspace_only" = true ] && [ "$skip_workspace" = true ]; then
+  echo "Error: --workspace-only and --skip-workspace exclude each other"
+  usage
+fi
+# A quote in the name would end the string in the PL/SQL below.
+WORKSPACE_NAME="${WORKSPACE_NAME:-$USERNAME}"
+if [[ "$WORKSPACE_NAME" == *"'"* ]]; then
+  echo "Error: the workspace name cannot contain a single quote"
+  exit 1
+fi
 
 # Decide the APEX workspace login password. By default new workspaces use the
 # well-known shared dev password 'Welcome_1'. Set WORKSPACE_USE_INTERNAL_PASSWORD=true
@@ -98,6 +128,109 @@ fi
 # unenforceable, so this maxsize is the only working per-schema limit.
 USER_TBS_MAXSIZE="${USER_TBS_MAXSIZE:-2G}"
 
+# The script says what it does, step by step; the SQLcl output of each step goes
+# to a log instead of the screen. Lines with an error (ORA-, PLS-, SP2-) are
+# still shown, and if SQLcl itself fails the whole log is printed.
+SQL_LOG=$(mktemp)
+trap 'rm -f "$SQL_LOG"' EXIT
+quiet_sql() {
+  if ! "$@" >"$SQL_LOG" 2>&1; then
+    cat "$SQL_LOG"
+    return 1
+  fi
+  grep -E "ORA-|PLS-|SP2-" "$SQL_LOG" || true
+}
+
+create_workspace() {
+  # get workspace settings (extended session timeout, etc)
+  WS_SETTINGS=$(get_ws_settings "$WORKSPACE_NAME")
+
+  echo "Creating APEX workspace ${WORKSPACE_NAME}"
+  echo "  - developers ADMIN and ${USERNAME_UPPER}"
+  echo "  - no forced password change, no expiry"
+  echo "  - hosting extensions allowed"
+
+  quiet_sql sql -name "$DB_CONN_NAME" <<SQL
+    select user from dual;
+
+    BEGIN
+      apex_instance_admin.add_workspace (
+        p_workspace      => '${WORKSPACE_NAME}',
+        p_primary_schema => '${USERNAME}'
+      );
+
+      commit;
+
+      $WS_SETTINGS
+
+      apex_util.set_workspace( p_workspace => '${WORKSPACE_NAME}');
+
+      commit;
+
+      APEX_UTIL.CREATE_USER(
+        p_user_name                    => '${USERNAME}',
+        p_web_password                 => '${WS_PASSWORD}',
+        p_email_address                => '${USERNAME}@localhost.com',
+        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
+        p_change_password_on_first_use => 'N',
+        p_default_schema               => '${USERNAME}'
+      );
+
+      commit;
+
+      APEX_UTIL.CREATE_USER(
+        p_user_name                    => 'ADMIN',
+        p_web_password                 => '${WS_PASSWORD}',
+        p_email_address                => 'admin@localhost.com',
+        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
+        p_change_password_on_first_use => 'N',
+        p_default_schema               => '${USERNAME}'
+      );
+
+      commit;
+
+      for c1 in (select user_name from apex_workspace_apex_users) loop
+        begin
+          apex_util.unexpire_workspace_account(p_user_name => c1.user_name);
+        exception
+          when others then
+            null;
+        end;
+      end loop;
+
+      commit;
+    END;
+    /
+
+    exit;
+SQL
+
+  echo "  - password: ${WS_PASSWORD_LABEL}"
+  echo "  - login: http://localhost:${ORDS_HTTP_PORT:-8181}/ords/apex"
+}
+
+# --workspace-only stops here: the schema, its grants and its SQLcl connection
+# exist already, so only the workspace is missing.
+if [ "$workspace_only" = true ]; then
+  if ! apex_installed; then
+    echo "Error: APEX is not installed. There is no workspace to create."
+    exit 1
+  fi
+  # Two workspaces cannot have the same name. A second run does nothing.
+  WS_COUNT=$(sql -S -name "$DB_CONN_NAME" <<SQL 2>/dev/null | grep -Eo '^[[:space:]]*[0-9]+' | head -n1 | tr -d ' '
+set heading off feedback off pagesize 0 verify off
+select count(*) from apex_workspaces where upper(workspace) = upper('${WORKSPACE_NAME}');
+exit
+SQL
+  )
+  if [ "${WS_COUNT:-0}" != "0" ]; then
+    echo "APEX workspace ${WORKSPACE_NAME} exists already. Skipping."
+    exit 0
+  fi
+  create_workspace
+  exit 0
+fi
+
 # if user exists in .env file
 if user_in_env_bool "$USERNAME"; then
 
@@ -119,19 +252,6 @@ else
   USER_PASSWORD=$(generate_password)
   echo "${USERNAME_UPPER}_USER_PASSWORD=\"$USER_PASSWORD\"" >>.env
 fi
-
-# The script says what it does, step by step; the SQLcl output of each step goes
-# to a log instead of the screen. Lines with an error (ORA-, PLS-, SP2-) are
-# still shown, and if SQLcl itself fails the whole log is printed.
-SQL_LOG=$(mktemp)
-trap 'rm -f "$SQL_LOG"' EXIT
-quiet_sql() {
-  if ! "$@" >"$SQL_LOG" 2>&1; then
-    cat "$SQL_LOG"
-    return 1
-  fi
-  grep -E "ORA-|PLS-|SP2-" "$SQL_LOG" || true
-}
 
 # Counted from the grant lines below, so the message cannot drift from them.
 GRANT_COUNT=$(grep -cE '^[[:space:]]*grant[[:space:]].*[[:space:]]to[[:space:]]+\$\{USERNAME\};' "$0")
@@ -229,71 +349,7 @@ fi
 if [ "$skip_workspace" = true ]; then
   echo "Skipping the APEX workspace (--skip-workspace or no APEX installed)"
 else
-  # get workspace settings (extended session timeout, etc)
-  WS_SETTINGS=$(get_ws_settings "$USERNAME")
-
-  echo "Creating APEX workspace ${USERNAME_UPPER}"
-  echo "  - developers ADMIN and ${USERNAME_UPPER}"
-  echo "  - no forced password change, no expiry"
-  echo "  - hosting extensions allowed"
-
-  quiet_sql sql -name "$DB_CONN_NAME" <<SQL
-    select user from dual;
-
-    BEGIN
-      apex_instance_admin.add_workspace (
-        p_workspace      => '${USERNAME}',
-        p_primary_schema => '${USERNAME}' 
-      );
-
-      commit;
-
-      $WS_SETTINGS
-
-      apex_util.set_workspace( p_workspace => '${USERNAME}');
-
-      commit;
-
-      APEX_UTIL.CREATE_USER(
-        p_user_name                    => '${USERNAME}',
-        p_web_password                 => '${WS_PASSWORD}',
-        p_email_address                => '${USERNAME}@localhost.com',
-        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
-        p_change_password_on_first_use => 'N',
-        p_default_schema               => '${USERNAME}'
-      );
-
-      commit;
-
-      APEX_UTIL.CREATE_USER(
-        p_user_name                    => 'ADMIN',
-        p_web_password                 => '${WS_PASSWORD}',
-        p_email_address                => 'admin@localhost.com',
-        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
-        p_change_password_on_first_use => 'N',
-        p_default_schema               => '${USERNAME}'
-      );
-
-      commit;
-
-      for c1 in (select user_name from apex_workspace_apex_users) loop
-        begin
-          apex_util.unexpire_workspace_account(p_user_name => c1.user_name);
-        exception
-          when others then
-            null;
-        end;
-      end loop;
-
-      commit;
-    END;
-    /
-
-    exit;
-SQL
-
-  echo "  - password: ${WS_PASSWORD_LABEL}"
-  echo "  - login: http://localhost:${ORDS_HTTP_PORT:-8181}/ords/apex"
+  create_workspace
 fi
 
 USER_DB_CONN_NAME="${DB_CONN_BASE}-${USERNAME_LOWER}"

@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
-# desc: Import every export file found in ./backups/import (-y skips the prompt, -j N runs N DataPump jobs at once)
+# desc: Import every export file found in ./backups/import (-y, -j N, --from <checkout> clones another instance, --skip-apex)
+
+# Usage: import-all.sh [-y] [-j <jobs>] [--from <checkout_dir>] [--skip-apex]
+#   -y                  do not ask for confirmation
+#   -j <n>              run n DataPump imports at once
+#   --from <dir>        clone the data of another instance. <dir> is the root of another
+#                       uc-local-apex-dev checkout. Its backups/export is copied to
+#                       ./backups/import, and its <NAME>_USER_PASSWORD keys that this .env
+#                       does not have are copied to .env. If it has no dump, run backup-all
+#                       in that checkout first.
+#   --skip-apex         import the schemas, the data and the ORDS REST modules, but no
+#                       APEX apps. A schema that had a workspace gets an empty workspace
+#                       with the same name (if APEX is installed here). An APEX export
+#                       imports only into the same or a newer APEX release, so use this to
+#                       clone into an older APEX, or to test an app on a clean workspace.
 
 set -e
 
 source ./scripts/util/load_env.sh
 
 ASSUME_YES=false
+SKIP_APEX=false
+FROM_DIR=""
 JOBS=1
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -21,15 +37,65 @@ while [ $# -gt 0 ]; do
       JOBS="$2"
       shift 2
       ;;
+    --skip-apex)
+      SKIP_APEX=true
+      shift
+      ;;
+    --from)
+      if [ -z "${2:-}" ]; then
+        echo "Error: --from needs the directory of another checkout"
+        exit 1
+      fi
+      FROM_DIR="$2"
+      shift 2
+      ;;
     *)
-      echo "Usage: $0 [-y] [-j <jobs>]"
+      echo "Usage: $0 [-y] [-j <jobs>] [--from <checkout_dir>] [--skip-apex]"
       exit 1
       ;;
   esac
 done
 
+# Clone from another checkout: stage its export, and take over its schema passwords.
+if [ -n "$FROM_DIR" ]; then
+  # local-26ai.sh changes into the repo directory, so resolve the argument
+  # against the directory the user started in.
+  case "$FROM_DIR" in
+    /*) ;;
+    *) FROM_DIR="${ORIGINAL_PWD:-$PWD}/$FROM_DIR" ;;
+  esac
+  if [ ! -d "$FROM_DIR" ]; then
+    echo "Error: $FROM_DIR is not a directory" >&2
+    exit 1
+  fi
+  FROM_DIR=$(cd "$FROM_DIR" && pwd -P)
+  if [ "$FROM_DIR" = "$(pwd -P)" ]; then
+    echo "Error: --from points to this checkout. Give the directory of another checkout." >&2
+    exit 1
+  fi
+  shopt -s nullglob
+  from_dumps=("$FROM_DIR"/backups/export/*.dmp)
+  shopt -u nullglob
+  if [ ${#from_dumps[@]} -eq 0 ]; then
+    echo "Error: $FROM_DIR/backups/export has no .dmp file." >&2
+    echo "       Run ./local-26ai.sh backup-all in that checkout first." >&2
+    exit 1
+  fi
+  echo "Staging $FROM_DIR/backups/export into ./backups/import"
+  ./scripts/util/stage-import.sh "$FROM_DIR/backups/export"
+  # The same passwords bring the schemas back as they were, and the import saves
+  # a SQLcl connection for each schema. Only the schema keys are copied.
+  if [ -f "$FROM_DIR/.env" ]; then
+    echo "Copying the schema password keys of $FROM_DIR/.env (names only)"
+    ./scripts/util/copy-user-passwords.sh "$FROM_DIR/.env" .env
+  else
+    echo "Note: $FROM_DIR/.env does not exist. The schemas get new passwords."
+  fi
+fi
+
 source ./scripts/util/read_user_names.sh
 source ./scripts/util/manifest.sh
+source ./scripts/util/apex-installed.sh
 
 # The backup lists the schemas it found in recovery/schemas.tsv. That includes
 # schemas that are not in .env. A backup of an older release has no such file.
@@ -119,8 +185,9 @@ SQL
 #   1. create   serial: create-user.sh edits the SQLcl connection store and the shared ACL
 #   2. DataPump parallel with -j, one log file per schema. Every user exists first,
 #               so a grant to another schema does not fail
-#   3. APEX     serial: workspaces can share one id
+#   3. APEX     serial: workspaces can share one id (not with --skip-apex)
 #   4. ORDS     serial: short, and needs the APEX workspace
+#      --skip-apex: then empty workspaces (create-user.sh --workspace-only)
 #   5. post     SQL as SYS: grants, synonyms, network entries, contexts, policies
 if [ "$JOBS" -gt 2 ]; then
   echo "Note: the Free edition has 2 CPUs. More than 2 jobs does not make the import faster."
@@ -230,7 +297,36 @@ done
   fi
 ' _ {} || true
 
-for phase in apex ords; do
+create_empty_workspaces() {
+  # --skip-apex: give each schema that had a workspace an empty one with the same
+  # name, so that its owner can log in and import an app by hand.
+  echo "== Phase: empty APEX workspaces"
+  if ! apex_installed; then
+    echo "  Note: APEX is not installed here. No workspace is created."
+  else
+    for USERNAME in "${USERNAMES[@]}"; do
+      [ -f "$STATUS_DIR/$USERNAME.failed" ] && continue
+      WS_FILE=$(find "./backups/import/apex/$(echo "$USERNAME" | tr '[:upper:]' '[:lower:]')" -maxdepth 1 -name "w[0-9]*.sql" -type f 2>/dev/null | head -n 1)
+      [ -z "$WS_FILE" ] && continue
+      # The name in the export is the real workspace name. It can differ from the schema name.
+      WS_NAME=$(./scripts/util/apex-workspace-name.sh "$WS_FILE")
+      WS_ARGS=()
+      [ -n "$WS_NAME" ] && WS_ARGS=(--workspace-name "$WS_NAME")
+      ./scripts/create-user.sh "$USERNAME" --workspace-only "${WS_ARGS[@]}" >"$LOG_DIR/$USERNAME.workspace.log" 2>&1 ||
+        { echo "✗ workspace failed for $USERNAME (see $LOG_DIR/$USERNAME.workspace.log)"; mark_failed "$USERNAME"; }
+      echo "  $USERNAME: $(grep -E 'Creating APEX workspace|exists already|Error' "$LOG_DIR/$USERNAME.workspace.log" | head -n1)"
+    done
+  fi
+}
+
+PHASES=(apex ords)
+if [ "$SKIP_APEX" = true ]; then
+  PHASES=(ords)
+  echo "== Phase: apex skipped (--skip-apex)"
+fi
+for phase in "${PHASES[@]}"; do
+  # The ORDS phase needs the workspace, so the empty ones come first.
+  [ "$phase" = ords ] && [ "$SKIP_APEX" = true ] && create_empty_workspaces
   echo "== Phase: $phase"
   for USERNAME in "${USERNAMES[@]}"; do
     [ -f "$STATUS_DIR/$USERNAME.failed" ] && continue
