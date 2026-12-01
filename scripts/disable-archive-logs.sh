@@ -18,4 +18,4 @@ exit;
 EOF"
 
 echo "Removing archive logs"
-$CONTAINER_CLI exec "$CONTAINER_NAME" bash -c "cd /opt/oracle/product/26ai/dbhomeFree/dbs && rm arch1*.dbf"
+$CONTAINER_CLI exec "$CONTAINER_NAME" bash -c "cd /opt/oracle/product/26ai/dbhomeFree/dbs && rm -f arch1*.dbf"
