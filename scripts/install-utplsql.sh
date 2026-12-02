@@ -126,7 +126,11 @@ for algo in sha256 md5; do
   [ -n "$SUM_URL" ] || continue
   if [ "$algo" = sha256 ]; then
     EXPECTED=$(curl -fsSL "$SUM_URL" | grep -Eo '[0-9a-fA-F]{64}' | head -1 | tr 'A-F' 'a-f')
-    ACTUAL=$(shasum -a 256 "$WORK_DIR/utPLSQL.zip" | cut -d' ' -f1)
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL=$(sha256sum "$WORK_DIR/utPLSQL.zip" | cut -d' ' -f1)
+    else
+      ACTUAL=$(shasum -a 256 "$WORK_DIR/utPLSQL.zip" | cut -d' ' -f1)
+    fi
   else
     EXPECTED=$(curl -fsSL "$SUM_URL" | grep -Eo '[0-9a-fA-F]{32}' | head -1 | tr 'A-F' 'a-f')
     if command -v md5sum >/dev/null 2>&1; then
