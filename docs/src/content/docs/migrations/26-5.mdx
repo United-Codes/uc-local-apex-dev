@@ -49,7 +49,16 @@ For a first install, see the [setup instructions](/products/uc-local-apex-dev/do
 
 ### Upgrade the database
 
-This release changes the database image. Do one of the two procedures in [Upgrade the Database](/products/uc-local-apex-dev/docs/migrations/upgrade-database/). Use `26-5` as the new branch. Then continue here.
+This release changes the database image. Do one of the two procedures in [Upgrade the Database](/products/uc-local-apex-dev/docs/migrations/upgrade-database/). Then continue here.
+
+Both procedures have a step that switches the branch. In this step, the new branch is `26-5`. Run these commands in that step:
+
+```sh
+git fetch
+git checkout 26-5
+```
+
+The new scripts in the next steps exist only in the `26-5` branch. If you skip this step, the scripts are missing.
 
 Make sure that both containers show `healthy` or `Up`. Podman users run `podman ps`:
 
