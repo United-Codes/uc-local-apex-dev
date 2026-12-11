@@ -48,6 +48,14 @@ The documentation includes:
 - [Backups](https://www.united-codes.com/products/uc-local-apex-dev/docs/getting-started/backups/)
 - [Migration Guides](https://www.united-codes.com/products/uc-local-apex-dev/docs/migrations/25-3/)
 
+## Agent skills
+
+The `skills` folder holds skills for coding agents. The skills teach an agent how to connect to the database, free disk space, and make backups. Install them with this command:
+
+```bash
+npx skills add United-Codes/uc-local-apex-dev
+```
+
 ## Contributing
 
 If you have any ideas on how to improve this setup, please create an issue or a pull request.

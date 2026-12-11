@@ -116,6 +116,17 @@ for a new environment:
 - `local-26ai.sh test-app-install app.sql`: install an APEX application export into a clean test schema, and show the invalid objects. Read [Install Apps or Scripts](/products/uc-local-apex-dev/docs/getting-started/install-apps-scripts/).
 - `local-26ai.sh used-space`: show the used database space against the 12GB limit of the Free edition.
 
+### Install the agent skills
+
+The project has skills for coding agents such as Claude Code. The skills teach an agent how to
+connect to the database, free disk space, and make backups. Install them with this command:
+
+```bash
+npx skills add United-Codes/uc-local-apex-dev
+```
+
+The command asks which skills and which agents to use. The skills are in the `skills` folder of the repository.
+
 ### More guides
 
 - **See every command**: read the [Command Reference](/products/uc-local-apex-dev/docs/reference/commands/).
